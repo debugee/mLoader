@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.30)
 
-project(mmLoader VERSION 1.0 LANGUAGES C CXX)
+project(mmLoader VERSION 2.0 LANGUAGES C CXX)
 
 add_executable(mmloader-shellcode-generator
     mmloader-shellcode-generator.c

@@ -43,6 +43,7 @@ typedef struct __MEMMODULE_S {
     LPVOID lpBase;
     PIMAGE_DOS_HEADER pImageDosHeader;
   };                   // MemModule base
+  LPVOID lpInstBase;
   DWORD dwSizeOfImage; // MemModule size
   DWORD dwCrc;         // MemModule crc32
 
@@ -217,7 +218,13 @@ LoadMemModule(_In_ LPVOID lpPeModuleBuffer, _In_ BOOL bCallEntry, _Inout_ DWORD 
       *pdwError = MMEC_INVALID_WIN32_ENV;
     return NULL;
   }
+  ULONGLONG pBase = 0x1122334455667788;
+  if ((ULONG)pBase != 0x55667788)
+    pMemModule->lpInstBase = (void *)pBase;//we will write actual base later
+  else
+    pMemModule->lpInstBase = NULL;
 
+  pMemModule->lpBase = NULL;
   pMemModule->pApis = pApis;
   pMemModule->bCallEntry = bCallEntry;
   pMemModule->bLoadOk = FALSE;
@@ -586,28 +593,35 @@ MapMemModuleSections(PMEM_MODULE pMemModule, LPVOID lpPeModuleBuffer) {
   // dwImageSizeLimit &= ~(pMemModule->pParams->dwPageSize - 1);
 
   // Reserve virtual memory
-  LPVOID lpBase = pfnVirtualAlloc((LPVOID)(pImageNtHeader->OptionalHeader.ImageBase), dwImageSizeLimit,
-                                  MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-
-  // Failed to reserve space at ImageBase, then it's up to the system
-  if (NULL == lpBase) {
-    // Reserver memory in arbitrary address
-    lpBase = pfnVirtualAlloc(NULL, dwImageSizeLimit, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-
-    // Failed again, return
+  LPVOID lpBase = NULL;
+  LPVOID pDest = NULL;
+  if (pMemModule->lpInstBase == NULL)
+  {
+    lpBase = pfnVirtualAlloc((LPVOID)(pImageNtHeader->OptionalHeader.ImageBase), dwImageSizeLimit,
+                                    MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    // Failed to reserve space at ImageBase, then it's up to the system
     if (NULL == lpBase) {
+      // Reserver memory in arbitrary address
+      lpBase = pfnVirtualAlloc(NULL, dwImageSizeLimit, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+
+      // Failed again, return
+      if (NULL == lpBase) {
+        pMemModule->dwErrorCode = MMEC_ALLOCATED_MEMORY_FAILED;
+        return FALSE;
+      }
+    }
+ 
+    // Commit memory for PE header
+    pDest = pfnVirtualAlloc(lpBase, pImageNtHeader->OptionalHeader.SizeOfHeaders, MEM_COMMIT, PAGE_READWRITE);
+    if (!pDest) {
       pMemModule->dwErrorCode = MMEC_ALLOCATED_MEMORY_FAILED;
       return FALSE;
     }
-  }
-
-  // Commit memory for PE header
-  LPVOID pDest = pfnVirtualAlloc(lpBase, pImageNtHeader->OptionalHeader.SizeOfHeaders, MEM_COMMIT, PAGE_READWRITE);
-  if (!pDest) {
-    pMemModule->dwErrorCode = MMEC_ALLOCATED_MEMORY_FAILED;
-    return FALSE;
-  }
-
+ }
+ else
+ {
+  pDest = lpBase = pMemModule->lpInstBase;
+ }
   // Copy the data of PE header to the memory allocated
   mml_memmove(pDest, lpPeModuleBuffer, pImageNtHeader->OptionalHeader.SizeOfHeaders);
 
@@ -641,7 +655,10 @@ MapMemModuleSections(PMEM_MODULE pMemModule, LPVOID lpPeModuleBuffer) {
         if (size > 0) {
           // If the size is zero, but the section alignment is not zero then
           // allocate memory with the alignment
-          pDest = pfnVirtualAlloc(pSectionBase, size, MEM_COMMIT, PAGE_READWRITE);
+          if (pMemModule->lpInstBase)
+            pDest = pSectionBase;
+          else
+            pDest = pfnVirtualAlloc(pSectionBase, size, MEM_COMMIT, PAGE_READWRITE);
           if (NULL == pDest) {
             pMemModule->dwErrorCode = MMEC_ALLOCATED_MEMORY_FAILED;
             return FALSE;
@@ -653,7 +670,10 @@ MapMemModuleSections(PMEM_MODULE pMemModule, LPVOID lpPeModuleBuffer) {
         }
       } else {
         // Commit this section to target address
-        pDest = pfnVirtualAlloc(pSectionBase, pImageSectionHeader[i].Misc.VirtualSize, MEM_COMMIT, PAGE_READWRITE);
+        if (pMemModule->lpInstBase)
+          pDest = pSectionBase;
+        else
+          pDest = pfnVirtualAlloc(pSectionBase, pImageSectionHeader[i].Misc.VirtualSize, MEM_COMMIT, PAGE_READWRITE);
         if (NULL == pDest) {
           pMemModule->dwErrorCode = MMEC_ALLOCATED_MEMORY_FAILED;
           return FALSE;
@@ -887,6 +907,7 @@ SetMemProtectStatus(PMEM_MODULE pMemModule) {
     protectFlag = ProtectionMatrix[isExecutable][isReadable][isWritable];
     if (isNotCache)
       protectFlag |= PAGE_NOCACHE;
+    if (pMemModule->lpInstBase == NULL)
     if (!pfnVirtualProtect((LPVOID)dwSectionBase, dwSecionSize, protectFlag, &oldProtect)) {
       pMemModule->dwErrorCode = MMEC_PROTECT_SECTION_FAILED;
       return FALSE;
