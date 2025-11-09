@@ -17,6 +17,25 @@
 #endif
 #endif
 
+void EnableDebugPriv()
+{
+    HANDLE hToken;
+    LUID luid;
+    TOKEN_PRIVILEGES tkp;
+
+    OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hToken);
+
+    LookupPrivilegeValue(NULL, SE_DEBUG_NAME, &luid);
+
+    tkp.PrivilegeCount = 1;
+    tkp.Privileges[0].Luid = luid;
+    tkp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+
+    AdjustTokenPrivileges(hToken, false, &tkp, sizeof(tkp), NULL, NULL);
+
+    CloseHandle(hToken);
+}
+
 std::string getMemDllFile(const std::string &dll)
 {
 	std::fstream fs(dll, std::ios::in | std::ios::binary);
@@ -32,15 +51,64 @@ std::string getMemDllFile(const std::string &dll)
     return std::string((char *)buffer.data(), sz);
 }
 
-int main()
+typedef NTSTATUS(NTAPI *type_NtSetInformationProcess)(
+    IN HANDLE ProcessHandle,
+    IN PROCESS_INFORMATION_CLASS ProcessInformationClass,
+    IN PVOID ProcessInformation,
+    IN ULONG ProcessInformationLength);
+
+BOOL SetRemoteProcessMitigationPolicy(
+    DWORD targetPid,
+    PROCESS_MITIGATION_POLICY MitigationPolicy,
+    PVOID lpBuffer,
+    SIZE_T dwLength)
+{
+    BOOL result = FALSE;
+    HANDLE proc = OpenProcess(PROCESS_ALL_ACCESS | PROCESS_SET_INFORMATION, FALSE, targetPid);
+    if (proc != NULL)
+    {
+        type_NtSetInformationProcess NtSetInformationProcess =
+            (type_NtSetInformationProcess)GetProcAddress(GetModuleHandle("ntdll.dll"), "NtSetInformationProcess");
+
+        uint64_t policy = *(DWORD *)lpBuffer;
+        policy = policy << 32;
+        policy += (DWORD)MitigationPolicy;
+        
+        NTSTATUS ret = NtSetInformationProcess(
+            proc,
+            (PROCESS_INFORMATION_CLASS)0x34, // For ProcessMitigationPolicy value
+            &policy,
+            sizeof(policy));
+
+        if (ret == 0)
+            result = TRUE;
+
+        CloseHandle(proc);
+    }
+
+    return result;
+}
+
+int main(int argc, char* argv[])
 {
     int result = -1;
+
+    EnableDebugPriv();
+
     std::string strMemDllFile = getMemDllFile("testdll.dll");
     size_t dllSize = strMemDllFile.size();
     if (dllSize == 0)
         return result;
+    
+    int targetProcessId = std::atoi(argv[1]);
 
-    HANDLE hProcess = OpenProcess(PROCESS_ALL_ACCESS, FALSE, GetCurrentProcessId());
+    PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynamicCode = {0};
+    SetRemoteProcessMitigationPolicy(
+        targetProcessId,
+        ProcessDynamicCodePolicy,
+        &dynamicCode, sizeof(dynamicCode));
+
+    HANDLE hProcess = OpenProcess(PROCESS_ALL_ACCESS, FALSE, targetProcessId);
     if (hProcess == NULL)
         return result;
 
