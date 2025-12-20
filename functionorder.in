@@ -14,6 +14,7 @@ MapMemModuleSections
 RelocateModuleBase
 ResolveImportTable
 SetMemProtectStatus
+HandleExceptionX64
 HandleTlsData
 CallModuleEntry
 GetExportedProcAddress

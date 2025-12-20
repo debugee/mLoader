@@ -27,6 +27,9 @@ typedef struct API_PTR_TABLE {
 
   LPVOID pfnGlobalAlloc;
   LPVOID pfnGlobalFree;
+
+  LPVOID pfnRtlAddFunctionTable;//only x64 is not nullptr
+
 } APIPTR_TABLE, *PAPIPTR_TABLE;
 
 /// <summary>
@@ -186,7 +189,12 @@ LoadMemModuleInternal(PMEM_MODULE pMemModule, LPVOID lpPeModuleBuffer, BOOL bCal
   }
 
   // process tls data
+#if 0 // static tls is cant support by sample call init, dont use static for memory load dll
   if (FALSE == HandleTlsData(pMemModule))
+    return FALSE;
+#endif
+
+  if (FALSE == HandleExceptionX64(pMemModule))
     return FALSE;
 
   if (bCallEntry) {
@@ -491,6 +499,10 @@ InitApiTable() {
     pApis->pfnVirtualProtect = pfnGetProcAddress(hKernelModule, szVirtualProtect);
     if (!pApis->pfnGetModuleHandleA)
       break;
+
+    char szRtlAddFunctionTable[] = {'R', 't', 'l', 'A', 'd', 'd', 'F', 'u', 'n', 'c', 't', 'i', 'o', 'n', 'T', 'a',
+                                    'b', 'l', 'e', 0};
+    pApis->pfnRtlAddFunctionTable = pfnGetProcAddress(hKernelModule, szRtlAddFunctionTable);//only x64 not nullptr
 
     return pApis;
   } while (0);
@@ -893,6 +905,53 @@ SetMemProtectStatus(PMEM_MODULE pMemModule) {
     }
   }
 
+  return TRUE;
+}
+
+ /*
+  https://sup817ch.github.io/2020/09/04/Windows-x64-SEH笔记/
+  On x64, exception handling data is stored in a table separate from the PE sections.
+  when dll is load by system, the system will call RtlInsertInvertedFunctionTable to register the exception handling data.
+  also we can call RtlAddFunctionTable to register the exception handling data for our manually loaded module.
+  then seh will work correctly.
+  but c++ throw/catch may not work correctly because _CxxThrowException use RtlPcToFileHeader to get module base address
+  when we memory load a module, RtlPcToFileHeader return nullptr, throw a exception will use incorrect parameters in EXCEPTION_RECORD
+  we can hook kernel32.RtlPcToFileHeader and return real module address to support memory loaded module if c++ exception is required.
+  step 1: call RtlAddFunctionTable to register exception handling data
+  step 2: hook RtlPcToFileHeader and return real module address for memory loaded module
+  */
+BOOL HandleExceptionX64(PMEM_MODULE pMemModule)
+{
+#ifdef _WIN64
+  if (NULL == pMemModule || NULL == pMemModule->pImageDosHeader)
+    return FALSE;
+
+  PIMAGE_NT_HEADERS pImageNtHeader =
+      MakePointer(PIMAGE_NT_HEADERS, pMemModule->pImageDosHeader, pMemModule->pImageDosHeader->e_lfanew);
+
+  IMAGE_DATA_DIRECTORY exceptionDirectory = pImageNtHeader->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+  if (exceptionDirectory.VirtualAddress == 0)
+    return TRUE;
+
+  typedef BOOL (WINAPI *PFN_RtlAddFunctionTable)(
+      PRUNTIME_FUNCTION FunctionTable,
+      DWORD EntryCount,
+      DWORD64 BaseAddress
+  );
+
+  PFN_RtlAddFunctionTable pfnRtlAddFunctionTable = (PFN_RtlAddFunctionTable)(pMemModule->pApis->pfnRtlAddFunctionTable);
+  if (pfnRtlAddFunctionTable)
+  {
+    PRUNTIME_FUNCTION pRuntimeFunction = (PRUNTIME_FUNCTION)(pMemModule->iBase + exceptionDirectory.VirtualAddress);
+    DWORD numberOfFunctions = exceptionDirectory.Size / sizeof(RUNTIME_FUNCTION);
+    DWORD64 baseAddress = (DWORD64)(pMemModule->iBase);
+    if (!pfnRtlAddFunctionTable(pRuntimeFunction, numberOfFunctions, baseAddress))
+    {
+      pMemModule->dwErrorCode = MMEC_INIT_EXCEPTION_DIRECTORY_FAILED;
+      return FALSE;
+    }
+  }
+#endif
   return TRUE;
 }
 

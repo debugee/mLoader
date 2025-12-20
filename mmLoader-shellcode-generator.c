@@ -156,19 +156,8 @@ ConsoleWriteW(LPCWSTR message) {
     MessageBoxW(NULL, message, L"Warning", MB_OK);
 }
 
-#ifdef _WIN64
-#ifdef _DEBUG
-#define SHELLCODE_HEADER_FILE_NAME L"mmLoaderShellCode-x64-Debug.h"
-#else
-#define SHELLCODE_HEADER_FILE_NAME L"mmLoaderShellCode-x64-Release.h"
-#endif
-#else
-#ifdef _DEBUG
-#define SHELLCODE_HEADER_FILE_NAME L"mmLoaderShellCode-x86-Debug.h"
-#else
-#define SHELLCODE_HEADER_FILE_NAME L"mmLoaderShellCode-x86-Release.h"
-#endif
-#endif
+#define SHELLCODE_HEADER_FILE_NAME L"mmLoaderShellCode.h"
+
 
 /// <summary>
 ///

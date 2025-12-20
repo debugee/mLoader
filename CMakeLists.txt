@@ -49,14 +49,13 @@ target_link_options(mmloader-shellcode-generator PRIVATE
     /SUBSYSTEM:WINDOWS
 )
 
-add_custom_command(OUTPUT test.h
+add_custom_command(OUTPUT mmLoaderShellCode.h
     COMMAND $<TARGET_FILE:mmloader-shellcode-generator>
-    COMMAND ${CMAKE_COMMAND} -E touch test.h
     DEPENDS mmloader-shellcode-generator
 )
 
 add_library(testDll SHARED testDll.cpp )
 
-add_executable(test test.cpp test.h)
+add_executable(test test.cpp mmLoaderShellCode.h)
 
 target_include_directories(test PRIVATE ${CMAKE_CURRENT_BINARY_DIR})

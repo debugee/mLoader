@@ -3,19 +3,7 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN64
-#ifdef _DEBUG
-#include <mmLoaderShellCode-x64-Debug.h>
-#else
-#include <mmLoaderShellCode-x64-Release.h>
-#endif
-#else
-#ifdef _DEBUG
-#include <mmLoaderShellCode-x86-Debug.h>
-#else
-#include <mmLoaderShellCode-x86-Release.h>
-#endif
-#endif
+#include <mmLoaderShellCode.h>
 
 void EnableDebugPriv()
 {
